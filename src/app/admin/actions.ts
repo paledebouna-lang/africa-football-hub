@@ -9,6 +9,7 @@ import { youtubeVideoId } from "@/lib/youtube";
 import { isValidHeroVideo } from "@/lib/hero-video";
 import { refreshPlayerValuation } from "@/lib/refresh-valuation";
 import { fetchAndImportNews } from "@/lib/news-fetch";
+import { runFootballSync } from "@/lib/football-sync";
 import { sendMail } from "@/lib/mailer";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
@@ -202,7 +203,15 @@ export async function saveClub(
     fifaCategory,
     parentClubId,
     primaryCompetitionId: optionalText(formData.get("primaryCompetitionId")),
+    apiFootballTeamId: optionalInt(formData.get("apiFootballTeamId")),
   };
+
+  if (data.apiFootballTeamId !== null) {
+    const holder = await prisma.club.findUnique({ where: { apiFootballTeamId: data.apiFootballTeamId } });
+    if (holder && holder.id !== id) {
+      return { error: `Cet ID API-Football est déjà attribué à ${holder.nameFr}.` };
+    }
+  }
 
   const slug = await slugFor(slugify(data.nameEn), "club", id ?? undefined);
 
@@ -774,7 +783,17 @@ export async function saveCompetition(
     logoUrl: optionalText(formData.get("logoUrl")),
     countryId: optionalText(formData.get("countryId")),
     strengthCoefficient: Number.isFinite(strength) && strength > 0 ? strength : 1,
+    apiFootballLeagueId: optionalInt(formData.get("apiFootballLeagueId")),
   };
+
+  if (data.apiFootballLeagueId !== null) {
+    const holder = await prisma.competition.findUnique({
+      where: { apiFootballLeagueId: data.apiFootballLeagueId },
+    });
+    if (holder && holder.id !== id) {
+      return { error: `Cet ID API-Football est déjà attribué à ${holder.nameFr}.` };
+    }
+  }
 
   const slug = await slugFor(slugify(data.nameEn), "competition", id ?? undefined);
 
@@ -1287,6 +1306,18 @@ export async function refreshNewsNow(): Promise<void> {
   await fetchAndImportNews();
 
   revalidatePath("/admin/news");
+  revalidatePublicSite();
+}
+
+// ---------------------------------------------------------------- API-Football sync
+
+export async function syncFootballNow(): Promise<void> {
+  await requireAdmin();
+
+  await runFootballSync();
+
+  revalidatePath("/admin/sync");
+  revalidatePath("/admin/competitions");
   revalidatePublicSite();
 }
 
