@@ -1,10 +1,12 @@
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
 import { formatUsd, formatUsdFull, formatDate, ageFrom } from "@/lib/format";
 import { localizedName, playerName } from "@/lib/localized";
 import { getPlayerBySlug } from "@/lib/queries";
+import { alternatesFor, jsonLd, siteUrl } from "@/lib/seo";
 import { ValueChart } from "@/components/value-chart";
 import { QuarterlyValueChart } from "@/components/quarterly-value-chart";
 import { quarterlySeries } from "@/lib/quarterly";
@@ -25,6 +27,33 @@ import { communityConsensus } from "@/lib/community";
 import { getAccount } from "@/lib/account";
 import { computeLiveValuation } from "@/lib/refresh-valuation";
 import { proposeValue } from "../proposal-actions";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: Locale; slug: string }>;
+}): Promise<Metadata> {
+  const { locale, slug } = await params;
+  setRequestLocale(locale);
+  const t = await getTranslations();
+
+  const player = await getPlayerBySlug(slug);
+  if (!player) return {};
+
+  const displayName = playerName(player, locale);
+  const clubName = player.club ? localizedName(player.club, locale) : null;
+  const positionLabel = player.position ? t(`position.${player.position}`) : null;
+  const bits = [clubName, positionLabel].filter(Boolean);
+  const details = bits.length > 0 ? ` (${bits.join(", ")})` : "";
+  const description = t("seo.playerDescription", { name: displayName, details });
+
+  return {
+    title: clubName ? `${displayName} (${clubName})` : displayName,
+    description,
+    alternates: alternatesFor(locale, `/players/${slug}`),
+    openGraph: { title: displayName, description, images: player.photoUrl ? [player.photoUrl] : undefined },
+  };
+}
 
 export default async function PlayerPage({
   params,
@@ -68,6 +97,25 @@ export default async function PlayerPage({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd({
+            "@context": "https://schema.org",
+            "@type": "Person",
+            name: displayName,
+            image: player.photoUrl ?? undefined,
+            birthDate: player.dateOfBirth?.toISOString().slice(0, 10),
+            url: `${siteUrl}/${locale}/players/${slug}`,
+            nationality: player.nationality
+              ? { "@type": "Country", name: localizedName(player.nationality, locale) }
+              : undefined,
+            affiliation: player.club
+              ? { "@type": "SportsTeam", name: localizedName(player.club, locale) }
+              : undefined,
+          }),
+        }}
+      />
       <ProfileHeader
         media={<PlayerPhoto src={player.photoUrl} name={displayName} size="xl" />}
         breadcrumb={

@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
@@ -7,12 +8,40 @@ import { localizedName } from "@/lib/localized";
 import { getCompetitionBySlug, getCurrentSeason, squadValue } from "@/lib/queries";
 import { clubStandings, nationalTeamStandings } from "@/lib/standings";
 import { clubFixtures, nationalTeamFixtures, clubTopScorers, nationalTeamTopScorers } from "@/lib/fixtures";
+import { alternatesFor, jsonLd, siteUrl } from "@/lib/seo";
 import { ProfileHeader, Badge } from "@/components/profile-header";
 import { DataTable, SectionTitle } from "@/components/data-table";
 import { Crest, Flag } from "@/components/ui/media";
 import { StandingsTable, type StandingsTableEntry } from "@/components/standings-table";
 import { MatchdayFixtures, type FixtureEntry } from "@/components/fixtures-list";
 import { TopScorersTable } from "@/components/top-scorers-table";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: Locale; slug: string }>;
+}): Promise<Metadata> {
+  const { locale, slug } = await params;
+  setRequestLocale(locale);
+  const t = await getTranslations();
+
+  const competition = await getCompetitionBySlug(slug);
+  if (!competition) return {};
+
+  const name = localizedName(competition, locale);
+  const countryName = competition.country ? localizedName(competition.country, locale) : null;
+  const description = t("seo.competitionDescription", {
+    name,
+    details: countryName ? ` (${countryName})` : "",
+  });
+
+  return {
+    title: countryName ? `${name} (${countryName})` : name,
+    description,
+    alternates: alternatesFor(locale, `/competitions/${slug}`),
+    openGraph: { title: name, description, images: competition.logoUrl ? [competition.logoUrl] : undefined },
+  };
+}
 
 export default async function CompetitionPage({
   params,
@@ -131,6 +160,22 @@ export default async function CompetitionPage({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd({
+            "@context": "https://schema.org",
+            "@type": "SportsOrganization",
+            name,
+            sport: "Soccer",
+            url: `${siteUrl}/${locale}/competitions/${slug}`,
+            logo: competition.logoUrl ?? undefined,
+            location: competition.country
+              ? { "@type": "Country", name: localizedName(competition.country, locale) }
+              : undefined,
+          }),
+        }}
+      />
       <ProfileHeader
         media={<Crest src={competition.logoUrl} name={name} size="xl" />}
         breadcrumb={

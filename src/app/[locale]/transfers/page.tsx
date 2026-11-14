@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
@@ -5,7 +6,25 @@ import { prisma } from "@/lib/prisma";
 import { formatUsd, formatDate } from "@/lib/format";
 import { localizedName, playerName } from "@/lib/localized";
 import { getFilteredTransfers } from "@/lib/queries";
+import { alternatesFor } from "@/lib/seo";
+import { site } from "@/lib/site";
 import { TransferFiltersForm } from "@/components/transfer-filters-form";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: Locale }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  setRequestLocale(locale);
+  const t = await getTranslations();
+
+  return {
+    title: t("nav.transfers"),
+    description: t("seo.listPageDescription", { title: t("nav.transfers"), tagline: site.tagline[locale] }),
+    alternates: alternatesFor(locale, "/transfers"),
+  };
+}
 
 const TRANSFER_TYPES = [
   "PERMANENT",

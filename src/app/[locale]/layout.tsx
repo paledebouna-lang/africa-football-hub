@@ -5,6 +5,7 @@ import { getTranslations, setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { routing, isRtl, type Locale } from "@/i18n/routing";
 import { site } from "@/lib/site";
+import { alternatesFor, siteUrl } from "@/lib/seo";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { AdRail } from "@/components/ad-slot";
@@ -38,11 +39,19 @@ export async function generateMetadata({
     : routing.defaultLocale;
 
   return {
+    metadataBase: new URL(siteUrl),
     title: {
       default: `${site.name} — ${site.tagline[activeLocale]}`,
       template: `%s — ${site.name}`,
     },
     description: site.tagline[activeLocale],
+    alternates: alternatesFor(activeLocale, "/"),
+    openGraph: {
+      siteName: site.name,
+      locale: activeLocale,
+      type: "website",
+    },
+    twitter: { card: "summary" },
   };
 }
 

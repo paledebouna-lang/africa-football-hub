@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
@@ -6,11 +7,41 @@ import { formatUsd, formatDate, ageFrom } from "@/lib/format";
 import { localizedName, playerName } from "@/lib/localized";
 import { getClubBySlug, currentValueOf, squadValue } from "@/lib/queries";
 import { groupByAgeCategory } from "@/lib/categories";
+import { alternatesFor, jsonLd, siteUrl } from "@/lib/seo";
 import { ProfileHeader, Badge, DataGrid, DataPoint } from "@/components/profile-header";
 import { DataTable, SectionTitle } from "@/components/data-table";
 import { Crest, PlayerPhoto, Flag } from "@/components/ui/media";
 import { HonoursList } from "@/components/honours-list";
 import { TrophyStrip } from "@/components/trophy-strip";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: Locale; slug: string }>;
+}): Promise<Metadata> {
+  const { locale, slug } = await params;
+  setRequestLocale(locale);
+  const t = await getTranslations();
+
+  const club = await getClubBySlug(slug);
+  if (!club) return {};
+
+  const clubName = localizedName(club, locale);
+  const competitionName = club.primaryCompetition
+    ? localizedName(club.primaryCompetition, locale)
+    : null;
+  const description = t("seo.clubDescription", {
+    name: clubName,
+    details: competitionName ? ` (${competitionName})` : "",
+  });
+
+  return {
+    title: competitionName ? `${clubName} (${competitionName})` : clubName,
+    description,
+    alternates: alternatesFor(locale, `/clubs/${slug}`),
+    openGraph: { title: clubName, description, images: club.logoUrl ? [club.logoUrl] : undefined },
+  };
+}
 
 export default async function ClubPage({
   params,
@@ -32,6 +63,22 @@ export default async function ClubPage({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd({
+            "@context": "https://schema.org",
+            "@type": "SportsTeam",
+            name: clubName,
+            sport: "Soccer",
+            url: `${siteUrl}/${locale}/clubs/${slug}`,
+            logo: club.logoUrl ?? undefined,
+            memberOf: club.primaryCompetition
+              ? { "@type": "SportsOrganization", name: localizedName(club.primaryCompetition, locale) }
+              : undefined,
+          }),
+        }}
+      />
       <ProfileHeader
         media={<Crest src={club.logoUrl} name={clubName} size="xl" />}
         breadcrumb={

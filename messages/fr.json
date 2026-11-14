@@ -451,5 +451,13 @@
     "loading": "Chargement...",
     "back": "Retour",
     "language": "Langue"
+  },
+  "seo": {
+    "playerDescription": "{name}{details} — valeur marchande, transferts et statistiques sur Africa Football Hub.",
+    "clubDescription": "{name}{details} — effectif, valeur marchande, transferts et palmarès sur Africa Football Hub.",
+    "competitionDescription": "{name}{details} — classements, calendrier, résultats et clubs engagés sur Africa Football Hub.",
+    "coachDescription": "{name}{details} — carrière, palmarès et statistiques sur Africa Football Hub.",
+    "nationalTeamDescription": "{name} — effectif, sélections et palmarès sur Africa Football Hub.",
+    "listPageDescription": "{title} sur Africa Football Hub — {tagline}."
   }
 }

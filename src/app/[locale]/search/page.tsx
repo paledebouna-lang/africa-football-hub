@@ -1,9 +1,14 @@
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
 import { formatUsd } from "@/lib/format";
 import { localizedName, playerName } from "@/lib/localized";
 import { searchAll, currentValueOf } from "@/lib/queries";
+
+// Query-driven results page: kept out of Google's index to avoid thin/duplicate
+// content from endless "?q=" variants, while still reachable from the search box.
+export const metadata: Metadata = { robots: { index: false, follow: true } };
 
 export default async function SearchPage({
   params,

@@ -1,15 +1,41 @@
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
 import { formatUsd, ageFrom } from "@/lib/format";
 import { localizedName, playerName } from "@/lib/localized";
 import { getCountryBySlug, currentValueOf } from "@/lib/queries";
+import { alternatesFor, jsonLd, siteUrl } from "@/lib/seo";
 import { ProfileHeader, Badge } from "@/components/profile-header";
 import { DataTable, SectionTitle } from "@/components/data-table";
 import { HonoursList } from "@/components/honours-list";
 import { TrophyStrip } from "@/components/trophy-strip";
 import { Crest, PlayerPhoto, Flag } from "@/components/ui/media";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: Locale; slug: string }>;
+}): Promise<Metadata> {
+  const { locale, slug } = await params;
+  setRequestLocale(locale);
+  const t = await getTranslations();
+
+  const country = await getCountryBySlug(slug);
+  if (!country) return {};
+
+  const name = localizedName(country, locale);
+  const title = `${t("nationalTeam.title")} ${name}`;
+  const description = t("seo.nationalTeamDescription", { name: title });
+
+  return {
+    title,
+    description,
+    alternates: alternatesFor(locale, `/national-teams/${slug}`),
+    openGraph: { title, description, images: country.flagUrl ? [country.flagUrl] : undefined },
+  };
+}
 
 export default async function NationalTeamPage({
   params,
@@ -35,6 +61,19 @@ export default async function NationalTeamPage({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd({
+            "@context": "https://schema.org",
+            "@type": "SportsTeam",
+            name: `${t("nationalTeam.title")} ${name}`,
+            sport: "Soccer",
+            url: `${siteUrl}/${locale}/national-teams/${slug}`,
+            logo: country.flagUrl ?? undefined,
+          }),
+        }}
+      />
       <ProfileHeader
         media={<Crest src={country.flagUrl} name={name} size="xl" />}
         breadcrumb={

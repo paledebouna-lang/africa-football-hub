@@ -1,10 +1,32 @@
 /* eslint-disable @next/next/no-img-element */
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
 import { formatDate } from "@/lib/format";
 import { getNewsItem } from "@/lib/queries";
+
+// Scraped excerpts syndicated from third-party sources: kept out of Google's
+// index to avoid duplicate-content signals, while still linkable/shareable.
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: Locale; id: string }>;
+}): Promise<Metadata> {
+  const { locale, id } = await params;
+  setRequestLocale(locale);
+
+  const item = await getNewsItem(id);
+  if (!item) return {};
+
+  return {
+    title: item.title,
+    description: item.excerpt?.slice(0, 200),
+    robots: { index: false, follow: true },
+    openGraph: { title: item.title, images: item.imageUrl ? [item.imageUrl] : undefined },
+  };
+}
 
 export default async function NewsPage({
   params,

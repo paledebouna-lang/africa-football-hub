@@ -1,12 +1,31 @@
+import type { Metadata } from "next";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
 import { prisma } from "@/lib/prisma";
 import { localizedName } from "@/lib/localized";
 import { getCompetitions } from "@/lib/queries";
+import { alternatesFor } from "@/lib/seo";
+import { site } from "@/lib/site";
 import { CompetitionFiltersForm } from "@/components/competition-filters-form";
 import { COMPETITION_TYPES } from "@/lib/categories";
 import { Crest, Flag } from "@/components/ui/media";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ locale: Locale }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  setRequestLocale(locale);
+  const t = await getTranslations();
+
+  return {
+    title: t("nav.competitions"),
+    description: t("seo.listPageDescription", { title: t("nav.competitions"), tagline: site.tagline[locale] }),
+    alternates: alternatesFor(locale, "/competitions"),
+  };
+}
 
 export default async function CompetitionsPage({
   params,

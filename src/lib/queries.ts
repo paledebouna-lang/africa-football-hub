@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { prisma } from "@/lib/prisma";
 
 /** Latest market value per player is always the first row of this include. */
@@ -51,7 +52,7 @@ export async function getCompetitions(filters: CompetitionFilters = {}) {
   });
 }
 
-export async function getCompetitionBySlug(slug: string) {
+export const getCompetitionBySlug = cache(async (slug: string) => {
   const season = await getCurrentSeason();
 
   return prisma.competition.findUnique({
@@ -75,11 +76,11 @@ export async function getCompetitionBySlug(slug: string) {
       },
     },
   });
-}
+});
 
 // ---------------------------------------------------------------- clubs
 
-export async function getClubBySlug(slug: string) {
+export const getClubBySlug = cache(async (slug: string) => {
   const season = await getCurrentSeason();
 
   return prisma.club.findUnique({
@@ -114,11 +115,11 @@ export async function getClubBySlug(slug: string) {
       },
     },
   });
-}
+});
 
 // ---------------------------------------------------------------- players
 
-export async function getPlayerBySlug(slug: string) {
+export const getPlayerBySlug = cache(async (slug: string) => {
   const season = await getCurrentSeason();
 
   return prisma.player.findUnique({
@@ -144,11 +145,11 @@ export async function getPlayerBySlug(slug: string) {
       },
     },
   });
-}
+});
 
 // ---------------------------------------------------------------- national teams
 
-export async function getCountryBySlug(slug: string) {
+export const getCountryBySlug = cache(async (slug: string) => {
   return prisma.country.findUnique({
     where: { slug },
     include: {
@@ -161,11 +162,11 @@ export async function getCountryBySlug(slug: string) {
       },
     },
   });
-}
+});
 
 // ---------------------------------------------------------------- coaches
 
-export async function getCoachBySlug(slug: string) {
+export const getCoachBySlug = cache(async (slug: string) => {
   return prisma.coach.findUnique({
     where: { slug },
     include: {
@@ -179,7 +180,7 @@ export async function getCoachBySlug(slug: string) {
       },
     },
   });
-}
+});
 
 // ---------------------------------------------------------------- transfers
 
@@ -204,9 +205,9 @@ export async function getAllNews() {
   return prisma.newsItem.findMany({ orderBy: { publishedAt: "desc" } });
 }
 
-export async function getNewsItem(id: string) {
+export const getNewsItem = cache(async (id: string) => {
   return prisma.newsItem.findUnique({ where: { id } });
-}
+});
 
 // ---------------------------------------------------------------- ads
 
