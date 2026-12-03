@@ -9,6 +9,7 @@ import {
   saveProgress,
   type SyncReport,
 } from "@/lib/api-football-sync";
+import { apiFootballConfigured } from "@/lib/api-football";
 import { runTheSportsDbSteps } from "@/lib/thesportsdb-sync";
 
 export type { SyncReport, LeagueReport, CountryReport } from "@/lib/api-football-sync";
@@ -26,7 +27,9 @@ export async function runFootballSync(): Promise<SyncReport> {
 
   // Each source runs on its own: a failure or a spent quota in one never keeps
   // the other from running, and the report is written whatever happens.
-  for (const step of [runTheSportsDbSteps, runApiFootballSteps]) {
+  // Scores need no key (TheSportsDB); squads need API_FOOTBALL_KEY.
+  const steps = apiFootballConfigured() ? [runTheSportsDbSteps, runApiFootballSteps] : [runTheSportsDbSteps];
+  for (const step of steps) {
     try {
       await step(run, progress);
     } catch (error) {
