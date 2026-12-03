@@ -112,17 +112,36 @@ Va sur https://supabase.com/dashboard → ton projet → bouton « Connect » (e
 Colle-la TELLE QUELLE (avec [YOUR-PASSWORD] : ne remplace rien).
 Le mot de passe te sera demandé juste après, séparément.
 TXT
-  local raw rc
+  local raw="" rc count
+  docker pull -q postgres:16-alpine >/dev/null
   while :; do
-    ask raw "Adresse de la base (colle-la ici)" secret
+    [ -n "$raw" ] || ask raw "Adresse de la base (colle-la ici)" secret
     ask DB_PASSWORD "Mot de passe de la base (sans crochets ; les caractères spéciaux sont acceptés)" secret
     # Si le mot de passe a été collé entre crochets, comme le [YOUR-PASSWORD] de Supabase.
     case $DB_PASSWORD in \[*\]) DB_PASSWORD=${DB_PASSWORD#\[}; DB_PASSWORD=${DB_PASSWORD%\]} ;; esac
-    if derive_db_urls "$raw" "$DB_PASSWORD"; then break; else rc=$?; fi
-    case $rc in
-      3) echo "Utilise bien « Transaction pooler » (l'adresse contient pooler.supabase.com)." ;;
-      2) echo "Le mot de passe est vide." ;;
-      *) echo "Cette adresse n'a pas le bon format (elle doit ressembler à postgresql://postgres.xxx:[YOUR-PASSWORD]@...pooler.supabase.com:6543/postgres)." ;;
+    if ! derive_db_urls "$raw" "$DB_PASSWORD"; then
+      rc=$?
+      case $rc in
+        3) echo "Utilise bien « Transaction pooler » (l'adresse contient pooler.supabase.com)." ;;
+        2) echo "Le mot de passe est vide." ;;
+        *) echo "Cette adresse n'a pas le bon format (elle doit ressembler à postgresql://postgres.xxx:[YOUR-PASSWORD]@...pooler.supabase.com:6543/postgres)." ;;
+      esac
+      raw=""
+      continue
+    fi
+    echo "Test de la connexion à la base…"
+    if count=$(timeout 120 docker run --rm postgres:16-alpine psql "$DIRECT_URL" -tAc 'select count(*) from "Club"' 2>&1); then
+      echo "Connexion à la base réussie ($count clubs)."
+      break
+    fi
+    echo "Échec : $(printf '%s' "$count" | tail -n 1)"
+    case $count in
+      *"authentication failed"*)
+        echo "La base est joignable mais refuse ce mot de passe. Retape-le (sans crochets)."
+        echo "En cas de doute, réinitialise-le puis tape le nouveau :"
+        echo "  https://supabase.com/dashboard/project/knhljfthlvogaxpmsczl/database/settings → Reset database password"
+        ;;
+      *) echo "Vérifie l'adresse (« Transaction pooler »)."; raw="" ;;
     esac
   done
 
@@ -201,13 +220,6 @@ main() {
       die "les ports 80/443 sont déjà utilisés par un autre programme (nginx, apache…). Arrête-le puis relance."
     fi
     ask_all
-    say "Test de la connexion à la base…"
-    local count
-    docker pull -q postgres:16-alpine >/dev/null
-    count=$(timeout 120 docker run --rm postgres:16-alpine psql "$DIRECT_URL" -tAc 'select count(*) from "Club"' 2>&1) \
-      || die "impossible de joindre la base : $(printf '%s' "$count" | tail -n 1)
-Vérifie le mot de passe et que l'adresse est bien celle du « Transaction pooler »."
-    echo "Connexion à la base réussie ($count clubs)."
     write_env .env
   fi
 
