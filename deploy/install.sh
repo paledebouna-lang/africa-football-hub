@@ -31,9 +31,11 @@ ask() {
       IFS= read -r -p "$prompt : " value </dev/tty || die "impossible de lire au clavier"
     fi
     value=$(printf '%s' "$value" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-    # Retire les guillemets autour d'une valeur collée depuis un fichier .env.
-    value=${value#\"}; value=${value%\"}; value=${value#\'}; value=${value%\'}
-    case $value in *\'*) echo "N'utilise pas d'apostrophe (') dans cette valeur."; continue ;; esac
+    if [ "$var" != DB_PASSWORD ]; then
+      # Retire les guillemets autour d'une valeur collée depuis un fichier .env.
+      value=${value#\"}; value=${value%\"}; value=${value#\'}; value=${value%\'}
+      case $value in *\'*) echo "N'utilise pas d'apostrophe (') dans cette valeur."; continue ;; esac
+    fi
     if [ -n "$value" ] || [ "$mode" = optional ]; then break; fi
     echo "Ce champ est obligatoire."
   done
@@ -45,21 +47,31 @@ ask() {
 # (ask() a déjà refusé les apostrophes, qui ne passeraient pas dans Docker).
 quote() { printf "'%s'" "$1"; }
 
-# À partir de la chaîne « Transaction pooler » de Supabase, déduit les deux
-# adresses de base de données (courante sur le port 6543, migrations sur 5432).
+# Code un texte pour l'insérer dans une adresse (@ → %40, / → %2F, etc.).
+urlencode() {
+  local LC_ALL=C str=$1 i c out=""
+  for ((i = 0; i < ${#str}; i++)); do
+    c=${str:i:1}
+    case $c in
+      [a-zA-Z0-9.~_-]) out+=$c ;;
+      *) out+=$(printf '%%%02X' "'$c") ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# À partir de l'adresse « Transaction pooler » de Supabase et du mot de passe
+# (donné à part, donc sans souci de caractères spéciaux), construit les deux
+# adresses de base de données : courante (port 6543) et migrations (port 5432).
 derive_db_urls() {
-  local base
-  base=${1%%\?*}
-  case $base in
-    postgres://*|postgresql://*) ;;
-    *) return 1 ;;
-  esac
-  case $base in *'[YOUR-PASSWORD]'*|*'[YOUR_PASSWORD]'*) return 2 ;; esac
-  case $base in *pooler.supabase.com:*) ;; *) return 3 ;; esac
-  base=$(printf '%s' "$base" | sed -E 's#:(5432|6543)/#:PORT/#')
-  case $base in *':PORT/'*) ;; *) return 1 ;; esac
-  DATABASE_URL="$(printf '%s' "$base" | sed 's#:PORT/#:6543/#')?pgbouncer=true"
-  DIRECT_URL="$(printf '%s' "$base" | sed 's#:PORT/#:5432/#')"
+  local address=${1%%\?*} password=$2 user host db enc
+  [[ $address =~ ^postgres(ql)?://([^:]+):(.*)@([^@/:]+):(5432|6543)/([^/]*)$ ]] || return 1
+  user=${BASH_REMATCH[2]}; host=${BASH_REMATCH[4]}; db=${BASH_REMATCH[6]}
+  case $host in *.pooler.supabase.com) ;; *) return 3 ;; esac
+  [ -n "$password" ] || return 2
+  enc=$(urlencode "$password")
+  DATABASE_URL="postgresql://$user:$enc@$host:6543/$db?pgbouncer=true"
+  DIRECT_URL="postgresql://$user:$enc@$host:5432/$db"
 }
 
 # write_env FICHIER : écrit le .env à partir des variables du script.
@@ -95,19 +107,22 @@ ask_all() {
 
   say "2/3 — La base de données Supabase"
   cat <<'TXT'
-Va sur https://supabase.com/dashboard → ton projet → bouton « Connect » (en haut).
-Choisis « Transaction pooler » et copie l'adresse (elle commence par postgresql://).
-Remplace [YOUR-PASSWORD] par le mot de passe de la base. Si tu l'as oublié :
-Project Settings → Database → « Reset database password ».
+Va sur https://supabase.com/dashboard → ton projet → bouton « Connect » (en haut)
+→ onglet « Direct » → choisis « Transaction pooler » et copie l'adresse.
+Colle-la TELLE QUELLE (avec [YOUR-PASSWORD] : ne remplace rien).
+Le mot de passe te sera demandé juste après, séparément.
 TXT
   local raw rc
   while :; do
     ask raw "Adresse de la base (colle-la ici)" secret
-    if derive_db_urls "$raw"; then break; else rc=$?; fi
+    ask DB_PASSWORD "Mot de passe de la base (sans crochets ; les caractères spéciaux sont acceptés)" secret
+    # Si le mot de passe a été collé entre crochets, comme le [YOUR-PASSWORD] de Supabase.
+    case $DB_PASSWORD in \[*\]) DB_PASSWORD=${DB_PASSWORD#\[}; DB_PASSWORD=${DB_PASSWORD%\]} ;; esac
+    if derive_db_urls "$raw" "$DB_PASSWORD"; then break; else rc=$?; fi
     case $rc in
-      2) echo "Il reste [YOUR-PASSWORD] dans l'adresse : remplace-le par le vrai mot de passe." ;;
       3) echo "Utilise bien « Transaction pooler » (l'adresse contient pooler.supabase.com)." ;;
-      *) echo "Cette adresse n'a pas le bon format (elle doit ressembler à postgresql://postgres.xxx:motdepasse@...pooler.supabase.com:6543/postgres)." ;;
+      2) echo "Le mot de passe est vide." ;;
+      *) echo "Cette adresse n'a pas le bon format (elle doit ressembler à postgresql://postgres.xxx:[YOUR-PASSWORD]@...pooler.supabase.com:6543/postgres)." ;;
     esac
   done
 
@@ -127,7 +142,10 @@ TXT
   ask mail "Configurer l'envoi d'e-mails de notification ? (o/N)" optional
   case $mail in
     o|O|oui|Oui)
-      ask SMTP_HOST "Serveur SMTP (ex. mail.exemple.org)"
+      while :; do
+        ask SMTP_HOST "Serveur SMTP : le nom du serveur de messagerie, PAS une adresse e-mail (ex. mail.africafoot.org)"
+        case $SMTP_HOST in *@*) echo "C'est une adresse e-mail. Il faut le nom du serveur (voir ton hébergeur de messagerie)." ;; *) break ;; esac
+      done
       ask SMTP_PORT "Port SMTP (ex. 465)"
       ask SMTP_USER "Utilisateur SMTP (ex. noreply@exemple.org)"
       ask SMTP_PASSWORD "Mot de passe SMTP" secret
@@ -185,8 +203,9 @@ main() {
     ask_all
     say "Test de la connexion à la base…"
     local count
+    docker pull -q postgres:16-alpine >/dev/null
     count=$(timeout 120 docker run --rm postgres:16-alpine psql "$DIRECT_URL" -tAc 'select count(*) from "Club"' 2>&1) \
-      || die "impossible de joindre la base : $count
+      || die "impossible de joindre la base : $(printf '%s' "$count" | tail -n 1)
 Vérifie le mot de passe et que l'adresse est bien celle du « Transaction pooler »."
     echo "Connexion à la base réussie ($count clubs)."
     write_env .env
