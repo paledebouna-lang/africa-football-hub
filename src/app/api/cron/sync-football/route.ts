@@ -1,6 +1,5 @@
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
-import { apiFootballConfigured } from "@/lib/api-football";
 import { runFootballSync } from "@/lib/football-sync";
 
 // A full sweep of every linked league and a batch of squads takes a while.
@@ -18,10 +17,6 @@ export async function GET(request: NextRequest) {
   if (secret && authHeader !== `Bearer ${secret}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (!apiFootballConfigured()) {
-    return NextResponse.json({ ok: false, error: "API_FOOTBALL_KEY missing" }, { status: 503 });
-  }
-
   const report = await runFootballSync();
   // League pages are prerendered: purge them so the new scores show.
   revalidatePath("/", "layout");

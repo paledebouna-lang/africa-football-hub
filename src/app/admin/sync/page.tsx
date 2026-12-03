@@ -39,16 +39,14 @@ export default async function AdminSyncPage() {
     <AdminShell
       title="Synchronisation"
       action={
-        configured && (
-          <form action={syncFootballNow}>
-            <button
-              type="submit"
-              className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong transition-colors"
-            >
-              Synchroniser maintenant
-            </button>
-          </form>
-        )
+        <form action={syncFootballNow}>
+          <button
+            type="submit"
+            className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-white hover:bg-brand-strong transition-colors"
+          >
+            Synchroniser maintenant
+          </button>
+        </form>
       }
     >
       <p className="mb-4 text-sm text-muted">
@@ -64,10 +62,12 @@ export default async function AdminSyncPage() {
 
       {!configured && (
         <div className="mb-6 rounded-lg border border-border bg-surface p-6 text-sm">
-          <p className="font-medium">Clé API-Football manquante.</p>
+          <p className="font-medium">Clé API-Football manquante : les effectifs ne sont pas synchronisés.</p>
           <p className="mt-2 text-muted">
-            Crée un compte sur api-football.com, puis ajoute la variable
-            d&apos;environnement <code>API_FOOTBALL_KEY</code> dans Vercel et redéploie.
+            Les calendriers et les résultats fonctionnent sans elle. Pour importer aussi les
+            effectifs, ajoute la variable <code>API_FOOTBALL_KEY</code> (clé du tableau de bord
+            api-football.com) dans le fichier <code>.env</code> du serveur, puis relance
+            <code> docker compose up -d</code>.
           </p>
         </div>
       )}
