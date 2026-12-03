@@ -13,8 +13,8 @@
 const BASE_URL = "https://v3.football.api-sports.io";
 
 export class QuotaExhaustedError extends Error {
-  constructor() {
-    super("Quota de requêtes API-Football du jour atteint.");
+  constructor(message = "Quota de requêtes API-Football du jour atteint.") {
+    super(message);
   }
 }
 

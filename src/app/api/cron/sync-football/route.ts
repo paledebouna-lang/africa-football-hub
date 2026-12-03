@@ -17,7 +17,8 @@ export async function GET(request: NextRequest) {
   if (secret && authHeader !== `Bearer ${secret}`) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const report = await runFootballSync();
+  // A server without Vercel's 5-minute limit can let the scheduled sweep run longer.
+  const report = await runFootballSync({ budgetMs: Number(process.env.CRON_SYNC_BUDGET_MS) || undefined });
   // League pages are prerendered: purge them so the new scores show.
   revalidatePath("/", "layout");
   return NextResponse.json({ ok: true, report });

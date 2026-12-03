@@ -96,7 +96,7 @@ export default async function AdminSyncPage() {
           </h2>
           <p className="mb-4 text-muted">
             {report.stopped === "quota"
-              ? "Arrêtée : quota de requêtes du jour atteint, la suite à la prochaine passe."
+              ? "Arrêtée : limite de requêtes atteinte (TheSportsDB ou API-Football), la suite à la prochaine passe."
               : report.stopped === "time"
                 ? "Arrêtée : durée maximale atteinte, la suite à la prochaine passe."
                 : report.stopped === "error"

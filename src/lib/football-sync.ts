@@ -21,8 +21,8 @@ export type { SyncReport, LeagueReport, CountryReport } from "@/lib/api-football
  * each source resumes where its previous pass stopped, and the pass ends when
  * its time budget or a quota is spent. The report is stored for /admin/sync.
  */
-export async function runFootballSync(): Promise<SyncReport> {
-  const run = new Run();
+export async function runFootballSync(options: { budgetMs?: number } = {}): Promise<SyncReport> {
+  const run = new Run(options.budgetMs);
   const progress = await loadProgress();
 
   // Each source runs on its own: a failure or a spent quota in one never keeps
