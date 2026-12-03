@@ -1,0 +1,48 @@
+# Self-hosted stack: the site, Caddy (automatic HTTPS) and the scheduled jobs
+# that replace Vercel Cron. The database stays on Supabase. See deploy/README.md.
+services:
+  web:
+    build:
+      context: .
+      target: runner
+      secrets: [env]
+    env_file: .env
+    restart: unless-stopped
+    expose: ["3000"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [web]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  cron:
+    image: alpine/curl:8.12.1
+    restart: unless-stopped
+    depends_on: [web]
+    env_file: .env
+    entrypoint: ["/bin/sh", "/cron-entrypoint.sh"]
+    volumes:
+      - ./deploy/cron-entrypoint.sh:/cron-entrypoint.sh:ro
+
+  migrate:
+    profiles: [tools]
+    build:
+      context: .
+      target: migrate
+      secrets: [env]
+    env_file: .env
+
+secrets:
+  env:
+    file: ./.env
+
+volumes:
+  caddy_data:
+  caddy_config:
