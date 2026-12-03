@@ -84,6 +84,8 @@ export type Progress = {
   tsdbRound?: Record<number, number>;
   /** TheSportsDB league id -> ISO date of the last sweep of every round. */
   tsdbSweptAt?: Record<number, string>;
+  /** When each league was last synced, so the least recently synced goes first. */
+  tsdbSyncedAt?: Record<number, string>;
   /** TheSportsDB team id -> its API-Football team id (0 when it has none), so a team is looked up once. */
   tsdbTeamApi?: Record<number, number>;
 };
@@ -134,6 +136,19 @@ function similarity(a: string, b: string): number {
   const containment = shared / shorter.size;
   const dice = (2 * shared) / (shorter.size + longer.size);
   return (containment + dice) / 2;
+}
+
+/** Words shared by many unrelated clubs: sharing only these is no evidence of the same club. */
+const GENERIC_WORDS = new Set([
+  "ketema", "kenema", "city", "united", "utd", "stars", "star", "sport", "sports", "sporting", "athletic",
+  "ac", "as", "us", "cs", "es", "rangers", "warriors", "young", "real", "racing", "union", "olympique",
+  "olympic", "dynamos", "dynamo",
+]);
+
+/** Whether the two names share a word that actually tells clubs apart ("Halaba Ketema" and "Hawassa Ketema" do not). */
+export function sharesDistinctiveWord(a: string, b: string): boolean {
+  const other = tokens(b);
+  return [...tokens(a)].some((token) => !GENERIC_WORDS.has(token) && other.has(token));
 }
 
 /** The single candidate that clearly matches `name`, or null when none or several do. */
@@ -194,7 +209,13 @@ const NOT_FIRST_TEAM = /\b(w|u\d{2}|ii|b|reserves?|women|ladies|fem|feminin[ae]?
 export class OutOfTimeError extends Error {}
 
 export class Run {
-  private readonly deadline = Date.now() + RUN_BUDGET_MS;
+  private readonly deadline: number;
+
+  /** budgetMs: how long this run may keep starting requests (default 200 s, Vercel's 300 s limit). */
+  constructor(budgetMs: number = RUN_BUDGET_MS) {
+    this.deadline = Date.now() + budgetMs;
+  }
+
   readonly report: SyncReport = { leagues: [], countries: [], squads: [] };
   /** Competitions already synced during this run. */
   readonly leaguesDone = new Set<string>();

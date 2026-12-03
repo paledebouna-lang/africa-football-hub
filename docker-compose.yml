@@ -7,6 +7,9 @@ services:
       target: runner
       secrets: [env]
     env_file: .env
+    environment:
+      # The scheduled sweep may run for 13 minutes (the cron container waits 15).
+      CRON_SYNC_BUDGET_MS: "780000"
     restart: unless-stopped
     expose: ["3000"]
 

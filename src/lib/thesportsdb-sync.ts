@@ -4,9 +4,11 @@ import type { MatchStatus } from "@/generated/prisma/client";
 import {
   DAY_MS,
   OutOfTimeError,
+  QuotaExhaustedError,
   Run,
   bestMatch,
   olderThan,
+  sharesDistinctiveWord,
   unlinkedClubsOf,
   type CountryReport,
   type LeagueReport,
@@ -168,7 +170,14 @@ async function resolveClubs(
   for (const team of pending) {
     const match =
       bestMatch(team.name, candidates, namesOf) ??
-      bestMatch(team.name, candidates.filter((club) => engagedIds.has(club.id)), namesOf, 0.5);
+      bestMatch(
+        team.name,
+        candidates.filter(
+          (club) => engagedIds.has(club.id) && namesOf(club).some((other) => other && sharesDistinctiveWord(team.name, other)),
+        ),
+        namesOf,
+        0.5,
+      );
     if (match) {
       const club = await prisma.club.findUnique({ where: { id: match.id }, select: { logoUrl: true } });
       await attach(match.id, team, club?.logoUrl ?? null);
@@ -386,8 +395,47 @@ async function syncLeague(run: Run, competition: CompetitionToSync, progress: Pr
   return report;
 }
 
-/** The TheSportsDB part of a sync: links leagues country by country, then reads their rounds. */
+/**
+ * The TheSportsDB part of a sync. Results of the leagues already linked come
+ * first, the least recently synced league first so that a run cut short never
+ * starves the same leagues; the monthly hunt for new leagues, country by
+ * country, only uses the time left.
+ */
 export async function runTheSportsDbSteps(run: Run, progress: Progress) {
+  const competitions = await prisma.competition.findMany({
+    where: { theSportsDbLeagueId: { not: null } },
+    select: {
+      id: true,
+      nameFr: true,
+      countryId: true,
+      theSportsDbLeagueId: true,
+      tier: true,
+      _count: { select: { entries: { where: { season: { isCurrent: true } } } } },
+    },
+  });
+  const syncedAt = (leagueId: number | null) => Date.parse(progress.tsdbSyncedAt?.[leagueId ?? 0] ?? "") || 0;
+  competitions.sort(
+    (a, b) =>
+      syncedAt(a.theSportsDbLeagueId) - syncedAt(b.theSportsDbLeagueId) ||
+      a.tier - b.tier ||
+      b._count.entries - a._count.entries,
+  );
+
+  for (const competition of competitions) {
+    try {
+      run.report.leagues.push(await syncLeague(run, competition as typeof competition & CompetitionToSync, progress));
+      (progress.tsdbSyncedAt ??= {})[competition.theSportsDbLeagueId!] = new Date().toISOString();
+    } catch (error) {
+      if (error instanceof OutOfTimeError || error instanceof QuotaExhaustedError) throw error;
+      run.report.leagues.push({
+        competition: competition.nameFr,
+        source: "TheSportsDB",
+        status: "error",
+        message: String(error),
+      });
+    }
+  }
+
   const countries = await prisma.country.findMany({
     where: { competitions: { some: { type: "LEAGUE", entries: { some: { season: { isCurrent: true } } } } } },
     select: {
@@ -408,37 +456,10 @@ export async function runTheSportsDbSteps(run: Run, progress: Progress) {
       await discoverCountryLeagues(run, country, report);
       (progress.tsdbCountryCheckedAt ??= {})[country.id] = new Date().toISOString();
     } catch (error) {
-      if (error instanceof OutOfTimeError) throw error;
+      if (error instanceof OutOfTimeError || error instanceof QuotaExhaustedError) throw error;
       report.error = String(error);
     } finally {
       if (Object.keys(report).length > 1) run.report.countries.push(report);
-    }
-  }
-
-  const competitions = await prisma.competition.findMany({
-    where: { theSportsDbLeagueId: { not: null } },
-    select: {
-      id: true,
-      nameFr: true,
-      countryId: true,
-      theSportsDbLeagueId: true,
-      tier: true,
-      _count: { select: { entries: { where: { season: { isCurrent: true } } } } },
-    },
-  });
-  competitions.sort((a, b) => a.tier - b.tier || b._count.entries - a._count.entries);
-
-  for (const competition of competitions) {
-    try {
-      run.report.leagues.push(await syncLeague(run, competition as typeof competition & CompetitionToSync, progress));
-    } catch (error) {
-      if (error instanceof OutOfTimeError) throw error;
-      run.report.leagues.push({
-        competition: competition.nameFr,
-        source: "TheSportsDB",
-        status: "error",
-        message: String(error),
-      });
     }
   }
 }

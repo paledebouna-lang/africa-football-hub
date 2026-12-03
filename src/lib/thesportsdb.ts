@@ -10,6 +10,8 @@
  * supporter key from thesportsdb.com lifts those limits.
  */
 
+import { QuotaExhaustedError } from "@/lib/api-football";
+
 const BASE_URL = "https://www.thesportsdb.com/api/v1/json";
 
 export type TsdbLeague = {
@@ -81,6 +83,9 @@ async function call<T>(path: string, params: Record<string, string | number>, re
     await sleep(61_000);
     return call<T>(path, params, true);
   }
+  // Still throttled after the wait: stop the whole step rather than burn the run
+  // (and a minute per call) on requests that will all be refused.
+  if (response.status === 429) throw new QuotaExhaustedError("Limite de requêtes TheSportsDB atteinte.");
   if (!response.ok) throw new Error(`TheSportsDB ${path} : HTTP ${response.status}`);
 
   // Every listing comes back under its own key, null when empty.
