@@ -6,6 +6,11 @@
 # Il installe Docker, télécharge le site, pose quelques questions (les clés
 # secrètes), écrit le fichier .env et démarre le site. Relançable : il met le
 # site à jour sans reposer les questions si le .env existe déjà.
+#
+# Mode sans question (AFH_AUTO=1) : les réponses viennent de variables, par
+# exemple   curl -fsSL <url> | AFH_AUTO=1 DB_ADDRESS='…' DB_PASSWORD='…' ADMIN_PASSWORD='…' bash
+# (obligatoires : DB_ADDRESS, DB_PASSWORD, ADMIN_PASSWORD ; facultatives :
+# DOMAIN, SERVICE_ROLE_KEY, API_FOOTBALL_KEY). Le .env est alors réécrit.
 set -euo pipefail
 
 REPO_URL="https://github.com/paledebouna-lang/africa-football-hub.git"
@@ -100,7 +105,28 @@ write_env() {
   chmod 600 "$file"
 }
 
+# Réponses prises dans les variables d'environnement (AFH_AUTO=1), sans question.
+auto_answers() {
+  DOMAIN=${DOMAIN:-$DOMAIN_DEFAULT}
+  [ -n "${DB_ADDRESS:-}" ] && [ -n "${DB_PASSWORD:-}" ] && [ -n "${ADMIN_PASSWORD:-}" ] \
+    || die "il manque DB_ADDRESS, DB_PASSWORD ou ADMIN_PASSWORD."
+  derive_db_urls "$DB_ADDRESS" "$DB_PASSWORD" || die "l'adresse de la base n'a pas le bon format."
+  SERVICE_ROLE_KEY=${SERVICE_ROLE_KEY:-}
+  API_FOOTBALL_KEY=${API_FOOTBALL_KEY:-}
+  THESPORTSDB_KEY=""
+  SMTP_HOST=""; SMTP_PORT=""; SMTP_USER=""; SMTP_PASSWORD=""
+  CRON_SECRET=$(openssl rand -hex 32)
+
+  say "Test de la connexion à la base…"
+  docker pull -q postgres:16-alpine >/dev/null
+  local out
+  out=$(timeout 120 docker run --rm postgres:16-alpine psql "$DIRECT_URL" -tAc 'select count(*) from "Club"' 2>&1) \
+    || die "impossible de joindre la base : $(printf '%s' "$out" | tail -n 1)"
+  echo "Connexion à la base réussie ($out clubs)."
+}
+
 ask_all() {
+  if [ "${AFH_AUTO:-}" = 1 ]; then auto_answers; return; fi
   say "1/3 — Le domaine"
   ask DOMAIN "Nom de domaine (Entrée pour $DOMAIN_DEFAULT)" optional
   DOMAIN=${DOMAIN:-$DOMAIN_DEFAULT}
@@ -179,7 +205,7 @@ public_ip() {
 
 main() {
   [ "$(id -u)" = 0 ] || die "lance ce script avec sudo (ou connecte-toi en root)."
-  [ -r /dev/tty ] || die "ce script a besoin d'un terminal interactif (connexion SSH)."
+  [ "${AFH_AUTO:-}" = 1 ] || [ -r /dev/tty ] || die "ce script a besoin d'un terminal interactif (connexion SSH)."
 
   say "Installation du site sur ce serveur"
   echo "Adresse IP de ce serveur : $(public_ip)"
@@ -210,7 +236,7 @@ main() {
   cd "$INSTALL_DIR"
 
   local reuse=""
-  if [ -f .env ]; then
+  if [ -f .env ] && [ "${AFH_AUTO:-}" != 1 ]; then
     ask reuse "Un fichier .env existe déjà. Le garder ? (O/n)" optional
     case $reuse in n|N|non|Non) reuse="" ;; *) reuse=yes ;; esac
   fi
