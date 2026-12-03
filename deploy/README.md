@@ -16,7 +16,22 @@ Le site tourne dans 3 conteneurs Docker (voir `docker-compose.yml`) :
 - Un nom de domaine dont tu peux modifier le DNS.
 - Les ports 80 et 443 ouverts.
 
-## Installation
+## Méthode simple : l'installateur guidé
+
+Connecte-toi en SSH au serveur, puis colle cette seule commande :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/paledebouna-lang/africa-football-hub/main/deploy/install.sh | sudo bash
+```
+
+Il installe Docker, télécharge le site, **te pose quelques questions** (domaine, adresse de la base Supabase,
+clé `service_role`, mot de passe de l'administration, clé API-Football), écrit le fichier `.env`,
+teste la connexion à la base et démarre le site. Les adresses publiques de Supabase sont déjà remplies,
+et le `CRON_SECRET` est généré automatiquement. Pour mettre le site à jour plus tard, relance la même commande.
+
+Le reste de ce guide (installation manuelle) n'est utile que si tu veux tout faire à la main.
+
+## Installation manuelle
 
 ```bash
 # 1. Docker
