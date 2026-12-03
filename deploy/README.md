@@ -64,6 +64,27 @@ NEXT_PUBLIC_SITE_URL=https://exemple.org
 docker compose up -d --build
 ```
 
+## Serveur qui héberge déjà un autre site
+
+Si les ports 80/443 sont pris par le Caddy d'un autre site (conteneur Docker), l'installateur s'arrête. Pour partager le serveur,
+relance-le en lui donnant le nom du conteneur Caddy existant (`docker ps`) :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/paledebouna-lang/africa-football-hub/main/deploy/install.sh | PROXY_CADDY_CONTAINER=nom-du-caddy bash
+```
+
+Il n'installe pas de second Caddy : le site rejoint le réseau Docker de l'existant (`docker-compose.shared.yml`) et un bloc
+pour ton domaine est ajouté au `Caddyfile` de l'autre site, après une copie de sauvegarde (`Caddyfile.avant-africafoot`),
+une validation et un rechargement sans coupure. Si Caddy refuse la configuration, le fichier est restauré et l'autre site
+n'est pas touché. Si ce Caddy n'utilise pas un fichier monté depuis le serveur, ajoute à la main :
+
+```
+africafoot.org {
+	encode zstd gzip
+	reverse_proxy africafoot-web:3000
+}
+```
+
 ## DNS et HTTPS
 
 Chez ton gestionnaire de domaine, crée un enregistrement **A** `exemple.org` (et `www`) vers l'IP du VPS.
