@@ -11,6 +11,11 @@
 # exemple   curl -fsSL <url> | AFH_AUTO=1 DB_ADDRESS='…' DB_PASSWORD='…' ADMIN_PASSWORD='…' bash
 # (obligatoires : DB_ADDRESS, DB_PASSWORD, ADMIN_PASSWORD ; facultatives :
 # DOMAIN, SERVICE_ROLE_KEY, API_FOOTBALL_KEY). Le .env est alors réécrit.
+#
+# Serveur qui héberge déjà un autre site avec son propre Caddy (ports 80/443
+# pris) : ajoute PROXY_CADDY_CONTAINER=<nom du conteneur Caddy>. Le site rejoint
+# le réseau de ce Caddy et un bloc pour le domaine est ajouté à son Caddyfile
+# (copie de sauvegarde, validation, rechargement sans coupure).
 set -euo pipefail
 
 REPO_URL="https://github.com/paledebouna-lang/africa-football-hub.git"
@@ -79,6 +84,53 @@ derive_db_urls() {
   DIRECT_URL="postgresql://$user:$enc@$host:5432/$db"
 }
 
+# Bloc Caddy du site, ajouté au Caddyfile d'un autre site qui garde les ports 80/443.
+caddy_block() {
+  cat <<BLOCK
+
+# $1 (ajouté par deploy/install.sh d'africa-football-hub)
+$1 {
+	encode zstd gzip
+	reverse_proxy africafoot-web:3000
+}
+
+www.$1 {
+	redir https://$1{uri} permanent
+}
+BLOCK
+}
+
+# Repère le réseau et le Caddyfile du Caddy existant (PROXY_CADDY_CONTAINER).
+shared_proxy_setup() {
+  local c=$PROXY_CADDY_CONTAINER
+  docker inspect "$c" >/dev/null 2>&1 || die "le conteneur Caddy « $c » n'existe pas (voir : docker ps)."
+  PROXY_NETWORK=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$c" | head -n1)
+  PROXY_CADDYFILE=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}' "$c")
+  [ -n "$PROXY_NETWORK" ] || die "impossible de trouver le réseau du conteneur « $c »."
+  [ -f "$PROXY_CADDYFILE" ] || die "le Caddy « $c » n'utilise pas un fichier Caddyfile monté depuis le serveur : je n'y touche pas. Ajoute le site à la main (voir deploy/README.md)."
+  echo "Caddy existant : $c (réseau $PROXY_NETWORK, fichier $PROXY_CADDYFILE)"
+}
+
+# Ajoute le domaine au Caddy existant, après sauvegarde et validation.
+configure_shared_caddy() {
+  local domain=$1 file=$PROXY_CADDYFILE backup out
+  backup="$file.avant-africafoot"
+  if grep -qE "^[[:space:]]*$domain[[:space:],{]" "$file"; then
+    echo "Le Caddy existant connaît déjà $domain."
+  else
+    [ -f "$backup" ] || cp -p "$file" "$backup"
+    caddy_block "$domain" >>"$file"
+    if ! out=$(docker exec "$PROXY_CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile 2>&1); then
+      cat "$backup" >"$file"
+      die "Caddy a refusé la nouvelle configuration ; l'autre site n'a pas été modifié (copie restaurée).
+$(printf '%s' "$out" | tail -n 3)"
+    fi
+  fi
+  docker exec "$PROXY_CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
+    || die "le rechargement de Caddy a échoué. Sauvegarde de son fichier : $backup"
+  echo "Le Caddy de l'autre site a été rechargé avec $domain (sauvegarde : $backup)."
+}
+
 # write_env FICHIER : écrit le .env à partir des variables du script.
 write_env() {
   local file=$1
@@ -93,6 +145,10 @@ write_env() {
     echo "SUPABASE_SERVICE_ROLE_KEY=$(quote "$SERVICE_ROLE_KEY")"
     echo "ADMIN_PASSWORD=$(quote "$ADMIN_PASSWORD")"
     echo "CRON_SECRET=$(quote "$CRON_SECRET")"
+    if [ -n "${PROXY_NETWORK:-}" ]; then
+      echo "COMPOSE_FILE=docker-compose.yml:docker-compose.shared.yml"
+      echo "PROXY_NETWORK=$(quote "$PROXY_NETWORK")"
+    fi
     [ -n "$API_FOOTBALL_KEY" ] && echo "API_FOOTBALL_KEY=$(quote "$API_FOOTBALL_KEY")"
     [ -n "$THESPORTSDB_KEY" ] && echo "THESPORTSDB_KEY=$(quote "$THESPORTSDB_KEY")"
     if [ -n "$SMTP_HOST" ]; then
@@ -234,6 +290,7 @@ main() {
     git clone "$REPO_URL" "$INSTALL_DIR"
   fi
   cd "$INSTALL_DIR"
+  if [ -n "${PROXY_CADDY_CONTAINER:-}" ]; then shared_proxy_setup; fi
 
   local reuse=""
   if [ -f .env ] && [ "${AFH_AUTO:-}" != 1 ]; then
@@ -242,7 +299,7 @@ main() {
   fi
 
   if [ -z "$reuse" ]; then
-    if ! docker compose ps -q caddy 2>/dev/null | grep -q . && ss -ltnH '( sport = :80 or sport = :443 )' | grep -q .; then
+    if [ -z "${PROXY_CADDY_CONTAINER:-}" ] && ! docker compose ps -q caddy 2>/dev/null | grep -q . && ss -ltnH '( sport = :80 or sport = :443 )' | grep -q .; then
       die "les ports 80/443 sont déjà utilisés par un autre programme (nginx, apache…). Arrête-le puis relance."
     fi
     ask_all
@@ -264,6 +321,7 @@ main() {
 
   local domain ip dns_ip
   domain=$(sed -n "s/^SITE_DOMAIN='\(.*\)'$/\1/p" .env)
+  if [ -n "${PROXY_CADDY_CONTAINER:-}" ]; then configure_shared_caddy "$domain"; fi
   ip=$(public_ip)
   dns_ip=$(getent ahostsv4 "$domain" | awk 'NR==1 {print $1}' || true)
 

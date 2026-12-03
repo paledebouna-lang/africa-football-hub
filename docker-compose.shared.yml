@@ -1,0 +1,17 @@
+# À utiliser quand ce serveur héberge déjà un autre site avec son propre Caddy
+# (ports 80/443 pris) : le Caddy de ce dossier est désactivé et le site rejoint
+# le réseau de l'autre Caddy, qui lui envoie le trafic (voir deploy/install.sh).
+# Activé par COMPOSE_FILE et PROXY_NETWORK dans .env.
+services:
+  caddy:
+    profiles: [unused]
+  web:
+    networks:
+      default: {}
+      proxy:
+        aliases: [africafoot-web]
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?set PROXY_NETWORK in .env}
