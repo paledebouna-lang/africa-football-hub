@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# Installateur guidé du site sur un VPS Ubuntu / Debian.
+#
+#   curl -fsSL https://raw.githubusercontent.com/paledebouna-lang/africa-football-hub/main/deploy/install.sh | sudo bash
+#
+# Il installe Docker, télécharge le site, pose quelques questions (les clés
+# secrètes), écrit le fichier .env et démarre le site. Relançable : il met le
+# site à jour sans reposer les questions si le .env existe déjà.
+set -euo pipefail
+
+REPO_URL="https://github.com/paledebouna-lang/africa-football-hub.git"
+INSTALL_DIR="${INSTALL_DIR:-/opt/africafoot}"
+DOMAIN_DEFAULT="africafoot.org"
+# Adresse et clé publiques du projet Supabase : elles sont de toute façon
+# visibles dans le navigateur de chaque visiteur (ce ne sont pas des secrets).
+SUPABASE_URL="https://knhljfthlvogaxpmsczl.supabase.co"
+SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtuaGxqZnRobHZvZ2F4cG1zY3psIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYxODM0NzYsImV4cCI6MjEwMTc1OTQ3Nn0.3RFRl54KYTWd8f2mtbGttzmEX2yO9_fudiRX0v2NfdM"
+
+say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+die() { printf '\n\033[31mErreur : %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Lit une réponse au clavier même quand le script arrive par « curl | bash ».
+# ask VARIABLE "Question" [secret|optional]
+ask() {
+  local var=$1 prompt=$2 mode=${3:-} value
+  while :; do
+    if [ "$mode" = secret ]; then
+      IFS= read -r -s -p "$prompt : " value </dev/tty || die "impossible de lire au clavier"
+      echo
+    else
+      IFS= read -r -p "$prompt : " value </dev/tty || die "impossible de lire au clavier"
+    fi
+    value=$(printf '%s' "$value" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    # Retire les guillemets autour d'une valeur collée depuis un fichier .env.
+    value=${value#\"}; value=${value%\"}; value=${value#\'}; value=${value%\'}
+    case $value in *\'*) echo "N'utilise pas d'apostrophe (') dans cette valeur."; continue ;; esac
+    if [ -n "$value" ] || [ "$mode" = optional ]; then break; fi
+    echo "Ce champ est obligatoire."
+  done
+  [ "$mode" = secret ] && [ -n "$value" ] && echo "   reçu (${#value} caractères)"
+  printf -v "$var" '%s' "$value"
+}
+
+# Entoure une valeur de guillemets simples, lisibles par le shell et par Docker
+# (ask() a déjà refusé les apostrophes, qui ne passeraient pas dans Docker).
+quote() { printf "'%s'" "$1"; }
+
+# À partir de la chaîne « Transaction pooler » de Supabase, déduit les deux
+# adresses de base de données (courante sur le port 6543, migrations sur 5432).
+derive_db_urls() {
+  local base
+  base=${1%%\?*}
+  case $base in
+    postgres://*|postgresql://*) ;;
+    *) return 1 ;;
+  esac
+  case $base in *'[YOUR-PASSWORD]'*|*'[YOUR_PASSWORD]'*) return 2 ;; esac
+  case $base in *pooler.supabase.com:*) ;; *) return 3 ;; esac
+  base=$(printf '%s' "$base" | sed -E 's#:(5432|6543)/#:PORT/#')
+  case $base in *':PORT/'*) ;; *) return 1 ;; esac
+  DATABASE_URL="$(printf '%s' "$base" | sed 's#:PORT/#:6543/#')?pgbouncer=true"
+  DIRECT_URL="$(printf '%s' "$base" | sed 's#:PORT/#:5432/#')"
+}
+
+# write_env FICHIER : écrit le .env à partir des variables du script.
+write_env() {
+  local file=$1
+  {
+    echo "# Écrit par deploy/install.sh"
+    echo "SITE_DOMAIN=$(quote "$DOMAIN")"
+    echo "NEXT_PUBLIC_SITE_URL=$(quote "https://$DOMAIN")"
+    echo "DATABASE_URL=$(quote "$DATABASE_URL")"
+    echo "DIRECT_URL=$(quote "$DIRECT_URL")"
+    echo "NEXT_PUBLIC_SUPABASE_URL=$(quote "$SUPABASE_URL")"
+    echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$(quote "$SUPABASE_ANON_KEY")"
+    echo "SUPABASE_SERVICE_ROLE_KEY=$(quote "$SERVICE_ROLE_KEY")"
+    echo "ADMIN_PASSWORD=$(quote "$ADMIN_PASSWORD")"
+    echo "CRON_SECRET=$(quote "$CRON_SECRET")"
+    [ -n "$API_FOOTBALL_KEY" ] && echo "API_FOOTBALL_KEY=$(quote "$API_FOOTBALL_KEY")"
+    [ -n "$THESPORTSDB_KEY" ] && echo "THESPORTSDB_KEY=$(quote "$THESPORTSDB_KEY")"
+    if [ -n "$SMTP_HOST" ]; then
+      echo "SMTP_HOST=$(quote "$SMTP_HOST")"
+      echo "SMTP_PORT=$(quote "$SMTP_PORT")"
+      echo "SMTP_USER=$(quote "$SMTP_USER")"
+      echo "SMTP_PASSWORD=$(quote "$SMTP_PASSWORD")"
+    fi
+  } >"$file"
+  chmod 600 "$file"
+}
+
+ask_all() {
+  say "1/3 — Le domaine"
+  ask DOMAIN "Nom de domaine (Entrée pour $DOMAIN_DEFAULT)" optional
+  DOMAIN=${DOMAIN:-$DOMAIN_DEFAULT}
+
+  say "2/3 — La base de données Supabase"
+  cat <<'TXT'
+Va sur https://supabase.com/dashboard → ton projet → bouton « Connect » (en haut).
+Choisis « Transaction pooler » et copie l'adresse (elle commence par postgresql://).
+Remplace [YOUR-PASSWORD] par le mot de passe de la base. Si tu l'as oublié :
+Project Settings → Database → « Reset database password ».
+TXT
+  local raw rc
+  while :; do
+    ask raw "Adresse de la base (colle-la ici)" secret
+    if derive_db_urls "$raw"; then break; else rc=$?; fi
+    case $rc in
+      2) echo "Il reste [YOUR-PASSWORD] dans l'adresse : remplace-le par le vrai mot de passe." ;;
+      3) echo "Utilise bien « Transaction pooler » (l'adresse contient pooler.supabase.com)." ;;
+      *) echo "Cette adresse n'a pas le bon format (elle doit ressembler à postgresql://postgres.xxx:motdepasse@...pooler.supabase.com:6543/postgres)." ;;
+    esac
+  done
+
+  cat <<'TXT'
+
+Project Settings → API Keys → clé « service_role » (bouton « Reveal », puis copier).
+Elle sert à l'administration pour envoyer les images.
+TXT
+  ask SERVICE_ROLE_KEY "Clé service_role" secret
+
+  say "3/3 — Administration et synchronisation"
+  ask ADMIN_PASSWORD "Mot de passe de l'administration du site (celui que tu veux)" secret
+  ask API_FOOTBALL_KEY "Clé API-Football (la même que sur Vercel ; Entrée pour passer)" optional
+  THESPORTSDB_KEY=""
+  SMTP_HOST=""; SMTP_PORT=""; SMTP_USER=""; SMTP_PASSWORD=""
+  local mail
+  ask mail "Configurer l'envoi d'e-mails de notification ? (o/N)" optional
+  case $mail in
+    o|O|oui|Oui)
+      ask SMTP_HOST "Serveur SMTP (ex. mail.exemple.org)"
+      ask SMTP_PORT "Port SMTP (ex. 465)"
+      ask SMTP_USER "Utilisateur SMTP (ex. noreply@exemple.org)"
+      ask SMTP_PASSWORD "Mot de passe SMTP" secret
+      ;;
+  esac
+  CRON_SECRET=$(openssl rand -hex 32)
+}
+
+public_ip() {
+  curl -4 -fsS --max-time 10 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}'
+}
+
+main() {
+  [ "$(id -u)" = 0 ] || die "lance ce script avec sudo (ou connecte-toi en root)."
+  [ -r /dev/tty ] || die "ce script a besoin d'un terminal interactif (connexion SSH)."
+
+  say "Installation du site sur ce serveur"
+  echo "Adresse IP de ce serveur : $(public_ip)"
+  echo "→ Chez ton gestionnaire de domaine, crée deux enregistrements de type A"
+  echo "  (africafoot.org et www) qui pointent vers cette adresse."
+
+  say "Préparation du serveur (Docker, git)…"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq git curl ca-certificates openssl >/dev/null
+  command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
+
+  # Le build du site demande de la mémoire : ajoute du swap si le serveur est petit.
+  local mem_mb
+  mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+  if [ "$mem_mb" -lt 3000 ] && [ "$(swapon --noheadings | wc -l)" = 0 ]; then
+    echo "Peu de mémoire ($mem_mb Mo) : ajout de 2 Go de swap."
+    fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+    grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
+  fi
+
+  say "Téléchargement du site…"
+  if [ -d "$INSTALL_DIR/.git" ]; then
+    git -C "$INSTALL_DIR" pull --ff-only
+  else
+    git clone "$REPO_URL" "$INSTALL_DIR"
+  fi
+  cd "$INSTALL_DIR"
+
+  local reuse=""
+  if [ -f .env ]; then
+    ask reuse "Un fichier .env existe déjà. Le garder ? (O/n)" optional
+    case $reuse in n|N|non|Non) reuse="" ;; *) reuse=yes ;; esac
+  fi
+
+  if [ -z "$reuse" ]; then
+    if ! docker compose ps -q caddy 2>/dev/null | grep -q . && ss -ltnH '( sport = :80 or sport = :443 )' | grep -q .; then
+      die "les ports 80/443 sont déjà utilisés par un autre programme (nginx, apache…). Arrête-le puis relance."
+    fi
+    ask_all
+    say "Test de la connexion à la base…"
+    local count
+    count=$(timeout 120 docker run --rm postgres:16-alpine psql "$DIRECT_URL" -tAc 'select count(*) from "Club"' 2>&1) \
+      || die "impossible de joindre la base : $count
+Vérifie le mot de passe et que l'adresse est bien celle du « Transaction pooler »."
+    echo "Connexion à la base réussie ($count clubs)."
+    write_env .env
+  fi
+
+  say "Construction et démarrage du site (5 à 10 minutes la première fois)…"
+  docker compose up -d --build
+
+  echo "Attente du démarrage…"
+  local web status="" i
+  web=$(docker compose ps -q web)
+  for i in $(seq 1 60); do
+    status=$(docker inspect --format '{{.State.Health.Status}}' "$web" 2>/dev/null || true)
+    [ "$status" = healthy ] && break
+    sleep 5
+  done
+  [ "$status" = healthy ] || { docker compose logs --tail 40 web; die "le site n'a pas démarré (voir ci-dessus). Envoie ce message à ton assistant."; }
+
+  local domain ip dns_ip
+  domain=$(sed -n "s/^SITE_DOMAIN='\(.*\)'$/\1/p" .env)
+  ip=$(public_ip)
+  dns_ip=$(getent ahostsv4 "$domain" | awk 'NR==1 {print $1}' || true)
+
+  say "Le site fonctionne sur le serveur."
+  if [ "$dns_ip" = "$ip" ]; then
+    echo "Le DNS de $domain pointe bien ici. Le certificat HTTPS se prépare : ouvre https://$domain dans 1 à 2 minutes."
+  else
+    echo "Le DNS de $domain ne pointe pas encore vers ce serveur ($ip)."
+    echo "Crée les enregistrements A (africafoot.org et www → $ip) ; le HTTPS s'activera tout seul ensuite."
+  fi
+  cat <<TXT
+
+Dernière étape, dans Supabase (Authentication → URL Configuration) :
+  • Site URL : https://$domain
+  • Redirect URLs : ajoute https://$domain/**
+Sans cela, la connexion des comptes renverrait vers l'ancienne adresse.
+
+Pour mettre le site à jour plus tard, relance la même commande.
+TXT
+}
+
+# Ne s'exécute que lancé directement (pas quand le fichier est « source »-é par un test).
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
